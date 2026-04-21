@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html>
+<head>
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<style>
+
+html,body{
+height:100%;
+overflow:hidden;
+touch-action:none;
+}
+
+body{
+font-family:Arial;
+text-align:center;
+background:linear-gradient(135deg,#141E30,#243B55);
+color:white;
+}
+
+#maze{
+font-family:monospace;
+font-size:22px;
+white-space:pre;
+background:#000;
+padding:20px;
+border-radius:12px;
+display:inline-block;
+}
+
+button{
+margin:6px;
+padding:10px;
+font-size:15px;
+border-radius:8px;
+border:none;
+background:#ff5722;
+color:white;
+cursor:pointer;
+}
+
+input{
+width:200px;
+}
+
+.wall{color:#ff4d4d;}
+.path{color:#fff;}
+.player{color:#00e5ff;font-weight:bold;}
+.exit{color:#ff00ff;font-weight:bold;}
+.hidden{color:#777;}
+.green{color:#00ff00;font-weight:bold;}
+
+</style>
+</head>
+
+<body>
+
+<h2>🎮 Echo Maze</h2>
+
+<div>
+Move: W A S D / Swipe<br>
+🔊 Pulse = reveal (3 per level)<br>
+⚠ Pulse increases timer speed
+</div>
+
+<button onclick="startGame()">Start</button>
+<button onclick="noExit()">🚫 No Exit</button>
+
+<br><br>
+
+🔊 Volume:
+<input type="range" min="0" max="1" step="0.1" value="0.5" onchange="setVolume(this.value)">
+
+<div id="level"></div>
+<div id="timer"></div>
+<div id="pulseInfo"></div>
+<div id="word"></div>
+
+<div id="maze"></div>
+
+<button onclick="pulse()">🔊 Pulse</button>
+
+<script>
+
+// ===== SOUND SETUP =====
+
+// background music
+const bgMusic = new Audio("https://cdn.pixabay.com/download/audio/2022/03/15/audio_6b4b5b1bde.mp3")
+bgMusic.loop = true
+
+// effects
+const sounds = {
+move: new Audio("https://www.soundjay.com/buttons/sounds/button-16.mp3"),
+pulse: new Audio("https://www.soundjay.com/misc/sounds/echo-1.mp3"),
+found: new Audio("https://www.soundjay.com/buttons/sounds/button-4.mp3"),
+win: new Audio("https://www.soundjay.com/human/cheering-01.mp3"),
+wall: new Audio("https://www.soundjay.com/buttons/sounds/button-10.mp3")
+}
+
+let audioUnlocked=false
+
+function unlockAudio(){
+if(audioUnlocked) return
+
+bgMusic.play().then(()=>{
+bgMusic.pause()
+bgMusic.currentTime=0
+})
+
+Object.values(sounds).forEach(s=>{
+s.play().then(()=>{
+s.pause()
+s.currentTime=0
+}).catch(()=>{})
+})
+
+audioUnlocked=true
+}
+
+function playSound(name){
+let s=sounds[name]
+if(!s) return
+s.currentTime=0
+s.play().catch(()=>{})
+}
+
+function setVolume(v){
+bgMusic.volume=v
+Object.values(sounds).forEach(s=>s.volume=v)
+}
+
+// unlock on first touch
+document.addEventListener("touchstart", unlockAudio, {once:true})
+
+// ===== GAME LOGIC =====
+
+const SIZE=10,RADIUS=2
+
+let level=1,timer=0,timerInt
+let pulses=3,speed=1000
+let playerX=8,playerY=1
+let bestScore=localStorage.getItem("bestTime")
+
+let words=[
+"MOON","TREE","FISH","STAR","BOOK","APPLE",
+"RIVER","PLANT","LIGHT","SOUND","CHAIR","TABLE",
+"WATER","STONE","EARTH","OCEAN","FLOWER","FRUIT","FOREST","ANIMAL"
+]
+
+let maze=[
+['#','#','#','#','#','#','#','#','#','#'],
+['#','.','.','.','#','.','.','.','.','#'],
+['#','.','#','.','#','.','#','.','.','#'],
+['#','.','#','.','.','.','#','.','#','#'],
+['#','.','.','#','#','.','.','.','.','#'],
+['#','#','.','.','#','.','#','#','.','#'],
+['#','.','.','#','.','.','.','#','.','#'],
+['#','.','#','.','.','#','.','.','.','#'],
+['#','.','.','.','#','.','#','.','.','#'],
+['#','#','#','#','#','#','#','#','#','#']
+]
+
+let visible=[],word="",found=[],collected=[]
+
+function formatTime(t){
+let m=Math.floor(t/60),s=t%60
+return m? m+" min "+s+" sec":s+" sec"
+}
+
+function reset(){
+visible=[];collected=[];pulses=3;speed=1000
+for(let i=0;i<SIZE;i++){
+visible[i]=Array(SIZE).fill(0)
+collected[i]=Array(SIZE).fill(false)
+}
+playerX=8;playerY=1
+reveal()
+}
+
+function startGame(){
+unlockAudio()
+bgMusic.play().catch(()=>{})
+level=1
+nextLevel()
+}
+
+function nextLevel(){
+clearInterval(timerInt)
+timer=0;pulses=3;speed=1000
+
+timerInt=setInterval(()=>{
+timer++
+document.getElementById("timer").innerText="Time: "+formatTime(timer)
+},speed)
+
+if(level==1) placeExit()
+else placeWord()
+
+reset()
+}
+
+function restartTimer(){
+clearInterval(timerInt)
+timerInt=setInterval(()=>{
+timer++
+document.getElementById("timer").innerText="Time: "+formatTime(timer)
+},speed)
+}
+
+function placeExit(){
+for(let i=0;i<SIZE;i++)
+for(let j=0;j<SIZE;j++)
+if(maze[i][j]=='E') maze[i][j]='.'
+
+while(true){
+let x=Math.random()*SIZE|0,y=Math.random()*SIZE|0
+if(maze[x][y]=='.'){maze[x][y]='E';break}
+}
+}
+
+function placeWord(){
+word=words[level-2]
+found=Array(word.length).fill(false)
+
+for(let i=0;i<SIZE;i++)
+for(let j=0;j<SIZE;j++)
+if(maze[i][j]!='#') maze[i][j]='.'
+
+for(let k=0;k<word.length;k++){
+while(true){
+let x=Math.random()*SIZE|0,y=Math.random()*SIZE|0
+if(maze[x][y]=='.'){maze[x][y]=word[k];break}
+}
+}
+}
+
+function reveal(){
+for(let i=playerX-RADIUS;i<=playerX+RADIUS;i++)
+for(let j=playerY-RADIUS;j<=playerY+RADIUS;j++)
+if(i>=0&&j>=0&&i<SIZE&&j<SIZE)
+visible[i][j]=1
+draw()
+}
+
+function getCellHTML(i,j){
+
+if(i==playerX && j==playerY) return "<span class='player'>P</span> "
+if(!visible[i][j]) return "<span class='hidden'>?</span> "
+
+let c=maze[i][j]
+if(c=='#') return "<span class='wall'>#</span> "
+if(c=='E') return "<span class='exit'>E</span> "
+if(c!='.') return "<span class='green'>"+c+"</span> "
+return "<span class='path'>.</span> "
+}
+
+function draw(){
+document.getElementById("pulseInfo").innerText="🔊 Pulses: "+pulses
+document.getElementById("level").innerText="Level "+level
+
+let out=""
+for(let i=0;i<SIZE;i++){
+for(let j=0;j<SIZE;j++){
+out+=getCellHTML(i,j)
+}
+out+="\n"
+}
+document.getElementById("maze").innerHTML=out
+
+if(level>1){
+let w="Word: "
+for(let i=0;i<word.length;i++){
+w+=found[i]?"<span class='green'>"+word[i]+"</span> ":"_ "
+}
+document.getElementById("word").innerHTML=w
+}
+}
+
+function move(m){
+let x=playerX,y=playerY
+if(m=='w')x--; if(m=='s')x++
+if(m=='a')y--; if(m=='d')y++
+
+if(x>=0&&y>=0&&x<SIZE&&y<SIZE){
+if(maze[x][y]=='#'){ playSound("wall"); return }
+playerX=x;playerY=y
+playSound("move")
+}
+
+let cell=maze[playerX][playerY]
+
+if(level==1 && cell=='E'){ completeLevel(); return }
+
+if(level>1 && cell!='.' && cell!='#'){
+for(let i=0;i<word.length;i++){
+if(word[i]==cell && !found[i] && !collected[playerX][playerY]){
+found[i]=true
+collected[playerX][playerY]=true
+visible[playerX][playerY]=1
+playSound("found")
+alert("Found "+cell)
+break
+}
+}
+
+if(found.every(v=>v)){ completeLevel(); return }
+}
+
+draw()
+}
+
+function completeLevel(){
+clearInterval(timerInt)
+
+let msg="Time: "+formatTime(timer)
+
+if(bestScore==null || timer<bestScore){
+bestScore=timer
+localStorage.setItem("bestTime",timer)
+playSound("win")
+msg+="\n🏆 HIGH SCORE!"
+}
+
+alert("🎉 Level "+level+" Completed!\n"+msg)
+
+level++
+if(level<=20){
+if(confirm("Next Level?")) nextLevel()
+}else{
+alert("🏁 Game Completed!")
+}
+}
+
+function pulse(){
+if(pulses<=0){alert("No pulses");return}
+pulses--
+playSound("pulse")
+
+speed=Math.max(300,speed-200)
+restartTimer()
+
+reveal()
+}
+
+function noExit(){
+if(confirm("Skip level?")){
+level++
+nextLevel()
+}
+}
+
+// controls
+document.addEventListener("keydown",e=>{
+if(e.key=='w')move('w')
+if(e.key=='s')move('s')
+if(e.key=='a')move('a')
+if(e.key=='d')move('d')
+})
+
+let sx=0,sy=0
+
+document.addEventListener("touchstart",e=>{
+e.preventDefault()
+sx=e.touches[0].clientX
+sy=e.touches[0].clientY
+},{passive:false})
+
+document.addEventListener("touchend",e=>{
+e.preventDefault()
+let dx=e.changedTouches[0].clientX-sx
+let dy=e.changedTouches[0].clientY-sy
+
+if(Math.abs(dx)>Math.abs(dy)){
+if(dx>40)move('d')
+else if(dx<-40)move('a')
+}else{
+if(dy>40)move('s')
+else if(dy<-40)move('w')
+}
+},{passive:false})
+
+</script>
+
+</body>
+</html>
